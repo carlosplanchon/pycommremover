@@ -208,6 +208,146 @@ def test_combined_with_non_ascii():
     assert _parses(out)
 
 
+# --- strings sharing a logical line (;) -------------------------------------
+
+
+def test_block_comment_between_semicolons():
+    out = remove_comments('a = 1; """nota"""; b = 2')
+    assert out == "a = 1; b = 2"
+    assert _parses(out)
+
+
+def test_consecutive_block_comments_between_semicolons():
+    assert remove_comments('a = 1; "x"; "y"; b = 2') == "a = 1; b = 2"
+
+
+def test_trailing_semicolon_goes_with_the_string():
+    assert remove_comments('a = 1; """nota""";') == "a = 1;"
+
+
+def test_module_docstring_before_semicolon():
+    assert remove_docstrings('"""doc"""; import os') == "import os"
+
+
+def test_docstring_before_semicolon_keeps_next_statement_indented():
+    out = remove_docstrings('def f():\n    """doc"""; return 1')
+    assert out == "def f():\n    return 1"
+    assert _parses(out)
+
+
+def test_block_comment_after_header_before_semicolon():
+    out = remove_comments('if x: """nota"""; y = 1')
+    assert out == "if x: y = 1"
+    assert _parses(out)
+
+
+def test_multiline_string_before_semicolon_keeps_line_numbers():
+    # The string's lines stay (empty), so ``b`` keeps its line number.
+    out = remove_comments('a = 1\n"""uno\ndos"""; b = 2\nc = 3')
+    assert out == "a = 1\n\nb = 2\nc = 3"
+    assert [stmt.lineno for stmt in ast.parse(out).body] == [1, 3, 4]
+
+
+def test_multiline_string_before_semicolon_with_tab_indentation():
+    src = 'def f():\n\tk = 0\n\t"""uno\ndos"""; b = 2\n\treturn b\n'
+    out = remove_comments(src)
+    assert out == "def f():\n\tk = 0\n\n\tb = 2\n\treturn b\n"
+    assert _parses(out)
+
+
+def test_multiline_string_after_line_continuation_keeps_indentation():
+    # The logical line starts at the ``\`` row, which sets its indentation;
+    # ``c`` must stay inside ``f``.
+    src = 'def f():\n    k = 0\n    \\\n"""uno\ndos"""; c = 1\n    return c\n'
+    out = remove_comments(src)
+    assert out == "def f():\n    k = 0\n    \\\n\\\nc = 1\n    return c\n"
+    (func,) = ast.parse(out).body
+    assert [stmt.lineno for stmt in func.body] == [2, 5, 6]
+
+
+def test_line_continuation_after_removed_string_goes_too():
+    # Left alone, the ``\`` would open a logical line at column 6, which
+    # Python 3.11's tokenize rejects in a block indented with a tab (column 8).
+    src = 'def f():\n\tif x: """uno\nd"""; \\\n\n\treturn 0\n'
+    out = remove_comments(src)
+    assert out == "def f():\n\tif x: pass\n\n\n\treturn 0\n"
+    assert remove_comments(out) == out
+
+
+@pytest.mark.parametrize("indent", ["    ", "\t"])
+def test_multiline_string_after_column_0_continuation(indent):
+    # After a ``\`` at column 0, the indentation is measured where the code
+    # starts, so it must move down with ``c``.
+    src = (
+        f'def f():\n{indent}k = 0\n\\\n{indent}"""uno\ndos"""; c = 1\n'
+        f"{indent}return c\n"
+    )
+    out = remove_comments(src)
+    assert out == (
+        f"def f():\n{indent}k = 0\n\\\n\\\n{indent}c = 1\n{indent}return c\n"
+    )
+    (func,) = ast.parse(out).body
+    assert [stmt.lineno for stmt in func.body] == [2, 5, 6]
+
+
+def test_multiline_string_in_header_keeps_statement_in_block():
+    out = remove_comments('if x: """uno\ndos"""; y = 1\nz = 2')
+    assert out == "if x: \\\ny = 1\nz = 2"
+    if_stmt, z_stmt = ast.parse(out).body
+    assert [stmt.lineno for stmt in if_stmt.body] == [2]  # ``y`` still in it
+    assert z_stmt.lineno == 3
+
+
+def test_combined_with_semicolons_and_comments():
+    src = 'def f():\n    """doc"""; x = 1  # c\n    "nota"; return x'
+    out = remove_comments_and_docstrings(src)
+    assert out == "def f():\n    x = 1\n    return x"
+
+
+# --- parenthesized strings and emptied blocks -------------------------------
+
+
+def test_parenthesized_docstring_only_statement_gets_pass():
+    out = remove_docstrings('def f():\n    ("""doc""")\n')
+    assert out == "def f():\n    pass\n"
+    assert _parses(out)
+
+
+def test_parenthesized_multiline_docstring_is_removed_whole():
+    src = 'def f():\n    ("uno "\n     "dos")\n    return 1'
+    assert remove_docstrings(src) == "def f():\n\n\n    return 1"
+
+
+def test_comment_inside_parenthesized_docstring_is_kept():
+    src = 'def f():\n    ("uno "  # explicación\n     "dos")\n    return 1'
+    out = remove_docstrings(src)
+    assert out == "def f():\n" + " " * 13 + "# explicación\n\n    return 1"
+    assert _parses(out)
+
+
+def test_comment_inside_parenthesized_docstring_is_kept_next_to_pass():
+    src = 'def f():\n    ("uno "  # explicación\n     "dos")\n'
+    out = remove_docstrings(src)
+    assert out == "def f():\n    pass     # explicación\n\n"
+    assert _parses(out)
+
+
+def test_block_emptied_by_several_strings_gets_pass():
+    out = remove_comments('if x:\n    """a"""\n    """b"""\n')
+    assert out == "if x:\n    pass\n\n"
+    assert _parses(out)
+
+
+def test_strings_sharing_a_line_in_emptied_block():
+    assert remove_comments('if x: "a"; "b"') == "if x: pass"
+
+
+def test_pass_never_overwrites_a_kept_comment():
+    out = remove_docstrings('def f(): "" #c')
+    assert out == "def f(): pass #c"
+    assert _parses(out)
+
+
 # --- general properties -----------------------------------------------------
 
 
@@ -242,8 +382,8 @@ def test_mid_line_removal_keeps_following_multiline_string():
     # preserved multi-line string that continues on the same physical line.
     src = 'a = 1\n"""note"""; x = """multi   \nend"""\n'
     out = remove_comments(src)
-    assert "multi   " in out
-    assert '"""note"""' not in out
+    assert out == 'a = 1\nx = """multi   \nend"""\n'
+    assert _parses(out)
 
 
 def test_remove_comments_is_idempotent():

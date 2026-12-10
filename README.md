@@ -29,8 +29,8 @@ separately:
 keeps docstrings). `remove_docstrings` changes `__doc__`, so it is opt-in.
 `remove_comments_and_docstrings` does both in one pass.
 
-When removing a string that is a block's only statement (e.g. `def f():
-"""doc"""`), a `pass` is inserted so the result stays valid Python.
+When the removals leave a block empty (e.g. `def f(): """doc"""`), a `pass`
+is inserted so the result stays valid Python.
 
 ## Installation
 ### Install with uv:

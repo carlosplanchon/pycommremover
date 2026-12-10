@@ -2,6 +2,8 @@
 
 import ast
 
+import pytest
+
 from pycommremover import (
     remove_comments,
     remove_comments_and_docstrings,
@@ -157,6 +159,52 @@ def test_combined_stub_gets_pass():
     src = 'def stub():\n    """docs"""  # trailing'
     out = remove_comments_and_docstrings(src)
     assert out == "def stub():\n    pass"
+    assert _parses(out)
+
+
+# --- non-ASCII text ---------------------------------------------------------
+# ``ast`` reports columns as UTF-8 byte offsets while ``str`` is indexed by
+# characters: cuts must land on the right character for 2-, 3- and 4-byte
+# characters alike.
+
+
+@pytest.mark.parametrize("ch", ["ñ", "€", "中", "🐍"])
+def test_block_comment_after_non_ascii_on_same_line(ch):
+    out = remove_comments(f'x = "{ch}"; """nota"""')
+    assert out == f'x = "{ch}";'
+    assert _parses(out)
+
+
+@pytest.mark.parametrize("name", ["año", "π", "变量"])
+def test_pass_after_non_ascii_identifier(name):
+    out = remove_comments(f'if {name}: """nota"""')
+    assert out == f"if {name}: pass"
+    assert _parses(out)
+
+
+def test_non_ascii_one_line_docstring_leaves_empty_line():
+    src = 'def f():\n    """Función 🐍."""\n    return 1'
+    assert remove_docstrings(src) == "def f():\n\n    return 1"
+
+
+def test_non_ascii_on_docstring_closing_line():
+    src = 'def f():\n    """Uno.\n    Más ñandú."""\n    return 1'
+    assert remove_docstrings(src) == "def f():\n\n\n    return 1"
+
+
+def test_comment_after_non_ascii_code():
+    assert remove_comments('s = "ñandú 🐍"  # comentario') == 's = "ñandú 🐍"'
+
+
+def test_combined_with_non_ascii():
+    src = (
+        "def f():\n"
+        '    """Función."""  # comentario ñ\n'
+        '    x = "é"; """nota"""\n'
+        "    return x"
+    )
+    out = remove_comments_and_docstrings(src)
+    assert out == 'def f():\n\n    x = "é";\n    return x'
     assert _parses(out)
 
 

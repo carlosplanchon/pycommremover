@@ -36,8 +36,9 @@ __all__ = [
 ]
 
 
-# (start_row, start_col, end_row, end_col); rows are 1-indexed, cols 0-indexed,
-# matching what both ``tokenize`` and ``ast`` report.
+# (start_row, start_col, end_row, end_col); rows are 1-indexed, cols are
+# 0-indexed *character* offsets, as ``tokenize`` reports them. ``ast`` reports
+# UTF-8 *byte* offsets instead, so its columns go through ``_char_col`` first.
 Span = tuple[int, int, int, int]
 
 # AST nodes whose first statement may be a docstring.
@@ -67,6 +68,18 @@ def _is_string_statement(node: ast.AST) -> bool:
     )
 
 
+def _char_col(line: str, byte_col: int) -> int:
+    """Convert an ``ast`` column, a UTF-8 byte offset, into an index of ``line``.
+
+    The two only agree while the line is pure ASCII: ``"ñ"`` is one character
+    but two bytes, so slicing ``line`` with the raw ``ast`` offset would cut in
+    the wrong place.
+    """
+    if line.isascii():
+        return byte_col
+    return len(line.encode("utf-8")[:byte_col].decode("utf-8"))
+
+
 def _string_removals(
     text: str, *, docstrings: bool | None
 ) -> tuple[list[Span], list[tuple[int, int]]]:
@@ -78,8 +91,10 @@ def _string_removals(
     Returns the spans to blank out and the ``(row, col)`` positions where a
     ``pass`` must be inserted -- those are strings whose removal would leave an
     otherwise empty block (``def f(): "doc"``), which would be a syntax error.
+    All columns are character offsets, like every :data:`Span`.
     """
     tree = ast.parse(text)
+    lines = text.split("\n")  # the same rows ``_apply`` edits
 
     doc_ids: set[int] = set()
     for node in ast.walk(tree):
@@ -97,7 +112,12 @@ def _string_removals(
         remove_ids.add(id(node))
         value = node.value
         spans.append(
-            (value.lineno, value.col_offset, value.end_lineno, value.end_col_offset)
+            (
+                value.lineno,
+                _char_col(lines[value.lineno - 1], value.col_offset),
+                value.end_lineno,
+                _char_col(lines[value.end_lineno - 1], value.end_col_offset),
+            )
         )
 
     pass_positions: list[tuple[int, int]] = []
@@ -112,7 +132,8 @@ def _string_removals(
                 and id(value[0]) in remove_ids
             ):
                 stmt = value[0]
-                pass_positions.append((stmt.lineno, stmt.col_offset))
+                col = _char_col(lines[stmt.lineno - 1], stmt.col_offset)
+                pass_positions.append((stmt.lineno, col))
 
     return spans, pass_positions
 

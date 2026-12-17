@@ -7,6 +7,10 @@ on:
     tags:
       - "v*"
 
+# Least privilege by default. The publish job opts into id-token below.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
